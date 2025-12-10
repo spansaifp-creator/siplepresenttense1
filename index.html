@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Treasure Hunt REAL-TIME Edition</title>
+
+<!-- Load Tailwind CSS for modern utility styling -->
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+    /* Custom styles preserved for game aesthetics */
+    body {
+        font-family: 'Inter', Arial, sans-serif;
+        background: #0b1228;
+        color: white;
+        margin: 0;
+        padding: 20px;
+    }
+    .container {
+        max-width: 900px;
+        margin: auto;
+        background: #1b2440;
+        padding: 25px;
+        border-radius: 12px;
+        box-shadow: 0 0 25px rgba(255, 216, 107, 0.2);
+    }
+    .btn {
+        background: #ffd86b;
+        color: #000;
+        padding: 12px 22px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 16px;
+        margin-top: 10px;
+        font-weight: bold;
+        transition: all 0.2s ease-in-out;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+    .btn:hover { background: #e5c15e; transform: translateY(-1px); }
+    .btn:active { transform: translateY(1px); }
+
+    .progress-bar {
+        width: 100%;
+        background: #111;
+        border-radius: 8px;
+        margin: 15px 0;
+        height: 25px;
+        overflow: hidden;
+        border: 2px solid #333;
+    }
+    .progress-fill {
+        height: 25px;
+        background: linear-gradient(90deg, #4cff4c, #00b300);
+        width: 0%;
+        transition: width 0.6s ease-out;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding-right: 10px;
+        box-sizing: border-box;
+        font-size: 14px;
+        font-weight: bold;
+        color: #fff;
+        text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+    }
+    #bar2 {
+        background: linear-gradient(90deg, #4c9bff, #0056b3);
+    }
+    .hidden { display: none !important; }
+
+    #coin-explosion {
+        position: fixed;
+        width: 200px;
+        height: 200px;
+        pointer-events: none;
+        display: none;
+        animation: coinpop 1s ease-out;
+        z-index: 1000;
+    }
+    @keyframes coinpop {
+        0% { transform: translate(-50%,-50%) scale(0.2); opacity: 0; }
+        50% { transform: translate(-50%,-50%) scale(1.2); opacity: 1; }
+        100% { transform: translate(-50%,-50%) scale(1); opacity: 0; }
+    }
+
+    #message-box {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        background: #f8d7da;
+        color: #721c24;
+        border: 1px solid #f5c6cb;
+        padding: 15px;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        z-index: 2000;
+        max-width: 300px;
+        display: none;
+        opacity: 0;
+        transition: opacity 0.3s ease-in-out;
+    }
+    .mic-btn {
+        background: #f34d7d;
+        color: white;
+        padding: 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.2s;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .mic-btn:hover { background: #d7446f; }
+    .mic-btn.recording {
+        background: #a80031;
+        animation: pulse 1s infinite;
+    }
+    @keyframes pulse {
+        0% { box-shadow: 0 0 0 0 rgba(243, 77, 125, 0.7); }
+        70% { box-shadow: 0 0 0 10px rgba(243, 77, 125, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(243, 77, 125, 0); }
+    }
+</style>
+</head>
+
+<body>
+<div class="container">
+    <h1 class="text-3xl font-extrabold text-[#ffd86b] mb-4">Treasure Hunt REAL-TIME Edition</h1>
+
+    <div id="multiplayer-setup">
+        <p class="text-sm text-gray-400 mb-4" id="user-id-display">Signing in...</p>
+        
+        <!-- New Single Player Button -->
+        <button class="btn bg-blue-500 hover:bg-blue-600 text-white" onclick="window.startSinglePlayerGame()">Bermain Tunggal</button>
+        
+        <h2 class="text-xl font-semibold mt-6 mb-3 border-t pt-3 border-gray-700">Mode Multiplayer</h2>
+        <button class="btn" onclick="window.createSession()">Buat Session Baru</button>
+        <button class="btn" onclick="window.showJoinInput()">Gabung Session</button>
+
+        <div id="session-display" class="mt-4 p-3 bg-gray-700 rounded-lg text-lg hidden"></div>
+        
+        <div id="session-input" class="hidden mt-4 flex space-x-2">
+            <input id="session-code" class="p-2 rounded-lg bg-gray-800 text-white flex-grow" placeholder="Masukkan 5-digit kode session">
+            <button class="btn" onclick="window.confirmJoin()">Gabung</button>
+        </div>
+
+        <button class="btn mt-4 bg-purple-500 hover:bg-purple-600 text-white" onclick="window.enableEditor()">Editor Soal (Host Only)</button>
+    </div>
+
+    <!-- EDITOR SOAL -->
+    <div id="editor-area" class="hidden mt-6 border-t pt-4 border-gray-700">
+        <h2 class="text-2xl font-semibold mb-3">Editor Soal</h2>
+        <p class="mb-2">Edit JSON soal di bawah:</p>
+        <textarea id="editor-json" class="w-full h-48 p-3 bg-gray-800 rounded-lg text-sm"></textarea><br>
+        <button class="btn bg-green-500 hover:bg-green-600" onclick="window.saveCustomQuestions()">Simpan Soal ke Session/Lokal</button>
+        <button class="btn" onclick="window.startGame()">Mulai Game</button>
+    </div>
+
+    <!-- Game -->
+    <div id="game-area" class="hidden mt-6 border-t pt-4 border-gray-700">
+        <h2 id="challenge-title" class="text-2xl font-bold text-center mb-4"></h2>
+
+        <!-- Multiplayer elements, hidden in single player mode -->
+        <div id="multiplayer-info" class="mb-4 p-3 bg-gray-800 rounded-lg shadow-inner">
+            <h3 class="text-xl font-medium">Giliran: <span id="current-player" class="text-[#ffd86b] font-extrabold"></span></h3>
+        </div>
+
+        <div id="score-display" class="flex flex-col space-y-2">
+            <!-- Player 2 score is hidden in single player mode -->
+            <div id="player1-score" class="text-green-400 font-bold">Skor Anda: 0 Poin</div>
+            <div id="player2-score" class="text-blue-400 font-bold hidden">Player 2 (Joiner): 0 Poin</div>
+        </div>
+
+        <!-- Progress bars, bar 2 is hidden in single player mode -->
+        <div class="progress-bar mt-2">
+            <div id="bar1" class="progress-fill"></div>
+        </div>
+        <div class="progress-bar hidden" id="progress-bar-2">
+            <div id="bar2" class="progress-fill"></div>
+        </div>
+        
+        <!-- Voice Play/Manual Click Button -->
+        <button class="btn bg-red-500 hover:bg-red-600" onclick="window.playVoice()">🔊 Dengarkan Soal Ulang</button>
+
+        <p id="question" class="text-xl my-4 p-4 bg-gray-800 rounded-lg"></p>
+        
+        <!-- Answer Input with Speech Recognition Button -->
+        <div class="flex space-x-2 items-center">
+            <input type="text" id="answer" class="w-full p-3 text-lg rounded-lg bg-gray-700 text-white focus:outline-none focus:ring-2 focus:ring-[#ffd86b]" placeholder="Tulis jawabanmu di sini...">
+            <button class="mic-btn" id="mic-btn" onclick="window.startSpeechRecognition()">
+                <svg id="mic-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+            </button>
+        </div>
+        
+        <button class="btn bg-teal-500 hover:bg-teal-600 w-full mt-4" id="submit-btn" onclick="window.submitAnswer()">Kirim Jawaban</button>
+
+        <div id="result" class="mt-4 p-3 rounded-lg text-center font-bold"></div>
+
+        <button id="restart-btn" class="btn hidden bg-pink-500 hover:bg-pink-600 w-full" onclick="window.restartGame()">Main Lagi</button>
+    </div>
+</div>
+
+<!-- Custom Message Box for errors/alerts -->
+<div id="message-box"></div>
+
+<!-- Coin Explosion -->
+<img id="coin-explosion" src="https://i.imgur.com/qvS7ZbM.png" class="rounded-full">
+
+<!-- SOUND EFFECTS -->
+<audio id="correct-sfx">
+    <source src="https://cdn.pixabay.com/audio/2022/03/15/audio_7b1842d388.mp3" type="audio/mpeg">
+</audio>
+<audio id="wrong-sfx">
+    <source src="https://cdn.pixabay.com/audio/2021/09/03/audio_5e38e3c09f.mp3" type="audio/mpeg">
+</audio>
+<audio id="win-sfx">
+    <source src="https://cdn.pixabay.com/audio/2022/03/15/audio_aff55a6d87.mp3" type="audio/mpeg">
+</audio>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, onSnapshot, collection, getDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+/* ===========================
+    FIREBASE SETUP
+=========================== */
+const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+let db;
+let auth;
+let userId = null;
+let sessionId = null;
+let isHost = false; // Only relevant for multiplayer
+let isSinglePlayer = false;
+let playerNumber = 0; // 1 or 2 (always 1 in single player)
+let recognition = null; // Speech Recognition object
+
+// Default questions (in English for TTS and STT consistency)
+const defaultQuestions = [
+    { title: "Vocabulary", question: "What is the meaning of 'usually'?", answer: "usually" },
+    { title: "Jumbled Words", question: "Rearrange: ( every day / he / drinks / tea )", answer: "he drinks tea every day" },
+    { title: "Negative Form", question: "Change to negative: She plays piano.", answer: "she does not play piano" },
+    { title: "Based on Text", question: "Text: 'Tom goes to school at 7 AM.' What is the answer?", answer: "7 am" },
+    { title: "Mixed", question: "Complete: My sister ___ (read) a book every night.", answer: "reads" }
+];
+
+let gameState = {
+    questions: defaultQuestions,
+    index: 0,
+    player1Id: null, // User's ID in single player, Host ID in multiplayer
+    player2Id: null,
+    turn: 1, // 1 or 2 (always 1 in single player)
+    score1: 0,
+    score2: 0,
+    status: 'lobby', // 'lobby', 'playing', 'finished'
+};
+
+// --- Custom Alert/Message Box ---
+function showMessage(message, type = 'error') {
+    const msgBox = document.getElementById('message-box');
+    
+    let bgColor, textColor, borderColor;
+    if (type === 'error') {
+        bgColor = '#f8d7da'; textColor = '#721c24'; borderColor = '#f5c6cb';
+    } else if (type === 'success') {
+        bgColor = '#d4edda'; textColor = '#155724'; borderColor = '#c3e6cb';
+    } else {
+        bgColor = '#fff3cd'; textColor = '#856404'; borderColor = '#ffeeba';
+    }
+
+    msgBox.style.backgroundColor = bgColor;
+    msgBox.style.color = textColor;
+    msgBox.style.borderColor = borderColor;
+    msgBox.innerHTML = message;
+    msgBox.style.display = 'block';
+    msgBox.style.opacity = '1';
+
+    setTimeout(() => {
+        msgBox.style.opacity = '0';
+        setTimeout(() => msgBox.style.display = 'none', 300);
+    }, 4000);
+}
+
+// --- Firebase Initialization and Auth ---
+async function initializeFirebase() {
+    try {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        document.getElementById('user-id-display').innerText = 'Authenticating...';
+
+        await new Promise(resolve => {
+            const unsubscribe = onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                    document.getElementById('user-id-display').innerHTML = 
+                        `User ID Anda: <span class="text-[#4cff4c]">${userId}</span>`;
+                    unsubscribe();
+                    resolve();
+                } else {
+                    // Fallback to anonymous sign-in if no token is available
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                }
+            });
+        });
+
+    } catch (e) {
+        showMessage('Error during Firebase initialization: ' + e.message);
+        console.error("Firebase Init Error:", e);
+    }
+}
+
+// Ensure Firebase is initialized when the module loads and attach functions globally
+initializeFirebase().then(() => {
+    // Expose functions globally once auth is complete
+    window.createSession = createSession;
+    window.showJoinInput = showJoinInput;
+    window.confirmJoin = confirmJoin;
+    window.enableEditor = enableEditor;
+    window.saveCustomQuestions = saveCustomQuestions;
+    window.startGame = startGame;
+    window.submitAnswer = submitAnswer;
+    window.playVoice = playVoice;
+    window.restartGame = restartGame;
+    window.startSinglePlayerGame = startSinglePlayerGame;
+    window.startSpeechRecognition = startSpeechRecognition; // Expose new function
+});
+
+// --- Firestore Reference Helper ---
+function getSessionDocRef(id) {
+    const sessionsCol = collection(db, 'artifacts', appId, 'public', 'data', 'sessions');
+    return doc(sessionsCol, id);
+}
+
+// --- Game State Listener (Multiplayer Only) ---
+let unsubscribeSession = null;
+
+function listenToSession() {
+    if (unsubscribeSession) unsubscribeSession();
+    
+    const docRef = getSessionDocRef(sessionId);
+
+    unsubscribeSession = onSnapshot(docRef, (docSnap) => {
+        if (docSnap.exists()) {
+            const data = docSnap.data();
+            // Update gameState from Firestore data
+            gameState = {
+                questions: JSON.parse(data.questionsJson),
+                index: data.index,
+                player1Id: data.player1Id,
+                player2Id: data.player2Id,
+                turn: data.turn,
+                score1: data.score1,
+                score2: data.score2,
+                status: data.status,
+            };
+
+            // Determine player number if not set (for late joiners or after connection loss)
+            if (playerNumber === 0) {
+                if (userId === gameState.player1Id) playerNumber = 1;
+                else if (userId === gameState.player2Id) playerNumber = 2;
+                else showMessage('Anda sedang mengamati game ini.', 'info');
+            }
+            
+            // Set UI to Multiplayer mode
+            setUIMode('multiplayer');
+
+            // Update UI based on new state
+            updateProgress();
+            
+            // Show Game Area if not in lobby
+            if (gameState.status !== 'lobby') {
+                showChallenge(true); // true to force UI update even if index is same
+            } else if (gameState.status === 'lobby' && sessionId) {
+                // Show lobby state
+                document.getElementById("session-display").classList.remove("hidden");
+                document.getElementById("session-display").innerHTML =
+                    `Kode Session: <b>${sessionId}</b><br>
+                    Player 1 (Host ID: ${gameState.player1Id.substring(0, 8)}...): ${gameState.player1Id ? 'Terhubung' : 'Menunggu'}<br>
+                    Player 2 (Joiner ID: ${gameState.player2Id ? gameState.player2Id.substring(0, 8) + '...' : 'N/A'}): ${gameState.player2Id ? 'Terhubung' : 'Menunggu'}`;
+            }
+
+            if (gameState.status === 'finished') {
+                endGame();
+            }
+
+        } else {
+            showMessage("Session tidak ditemukan atau telah berakhir.");
+            if (unsubscribeSession) unsubscribeSession();
+            sessionId = null;
+            playerNumber = 0;
+            // Optionally reset UI to lobby
+            resetGameUI();
+        }
+    }, (error) => {
+        console.error("Firestore listen error:", error);
+        showMessage("Gagal mendengarkan perubahan game: " + error.message);
+    });
+}
+
+// --- Game State Update ---
+async function updateGameState(data) {
+    // If multiplayer, push to Firestore
+    if (!isSinglePlayer) {
+        if (!sessionId) {
+            showMessage('Tidak ada session yang aktif.');
+            return;
+        }
+        const docRef = getSessionDocRef(sessionId);
+        try {
+            await setDoc(docRef, data, { merge: true });
+        } catch (e) {
+            console.error("Error updating game state:", e);
+            showMessage("Gagal memperbarui status game: " + e.message);
+        }
+    } else {
+        // If single player, update local state and UI immediately
+        gameState = { ...gameState, ...data };
+        updateProgress();
+        showChallenge(true); // Force UI update
+        if (gameState.status === 'finished') {
+            endGame();
+        }
+    }
+}
+
+// --- UI Mode Management ---
+function setUIMode(mode) {
+    const isMulti = mode === 'multiplayer';
+    
+    document.getElementById("multiplayer-setup").classList.add("hidden");
+    document.getElementById("editor-area").classList.add("hidden");
+    document.getElementById("game-area").classList.remove("hidden");
+
+    // Hide/Show multiplayer specific elements
+    document.getElementById("multiplayer-info").classList.toggle("hidden", !isMulti);
+    document.getElementById("player2-score").classList.toggle("hidden", !isMulti);
+    document.getElementById("progress-bar-2").classList.toggle("hidden", !isMulti);
+
+    // Adjust player 1 score label
+    document.getElementById("player1-score").innerText = isMulti 
+        ? `Player 1 (Host): ${gameState.score1} Poin` 
+        : `Skor Anda: ${gameState.score1} Poin`;
+}
+
+function resetGameUI() {
+    // Show main setup menu and hide game/editor
+    document.getElementById("multiplayer-setup").classList.remove("hidden");
+    document.getElementById("game-area").classList.add("hidden");
+    document.getElementById("editor-area").classList.add("hidden");
+    document.getElementById("restart-btn").classList.add("hidden");
+    document.getElementById("session-display").classList.add("hidden");
+
+    // Reset local state variables
+    isSinglePlayer = false;
+    sessionId = null;
+    playerNumber = 0;
+    isHost = false;
+    if (unsubscribeSession) unsubscribeSession(); // Stop listening if active
+    
+    // Reset gameState locally (will be overwritten by Firestore if session created/joined)
+    gameState = {
+        questions: defaultQuestions,
+        index: 0,
+        player1Id: userId,
+        player2Id: null,
+        turn: 1, 
+        score1: 0,
+        score2: 0,
+        status: 'lobby',
+    };
+}
+
+
+// --- Single Player Logic ---
+function startSinglePlayerGame() {
+    if (!userId) { showMessage('Tunggu otentikasi selesai.'); return; }
+
+    resetGameUI(); // Reset any existing session state
+    isSinglePlayer = true;
+    playerNumber = 1;
+    sessionId = null; // Ensure no Firestore session is active
+    
+    // Set up initial state for single player
+    gameState = {
+        questions: defaultQuestions,
+        index: 0,
+        player1Id: userId,
+        player2Id: null, // No second player
+        turn: 1,
+        score1: 0,
+        score2: 0,
+        status: 'playing',
+    };
+
+    setUIMode('singleplayer');
+    showChallenge(true);
+    showMessage('Mode Bermain Tunggal Dimulai! Pertanyaan akan dibacakan otomatis.', 'success');
+}
+
+
+// --- Multiplayer Session Logic ---
+
+async function createSession() {
+    if (!userId) { showMessage('Tunggu otentikasi selesai.'); return; }
+    
+    resetGameUI(); // Reset any existing state
+
+    // Generate a 5-digit session ID
+    let newSessionId = String(Math.floor(10000 + Math.random() * 90000));
+    
+    sessionId = newSessionId;
+    isHost = true;
+    playerNumber = 1;
+
+   
