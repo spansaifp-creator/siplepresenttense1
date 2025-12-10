@@ -1,7 +1,7 @@
-<!DOCTYPE html>
+<!DOCTYPcharset
 <html lang="id">
 <head>
-<meta charset="UTF-8">
+<meta chacharsetrset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Treasure Hunt REAL-TIME Edition</title>
 
@@ -522,4 +522,454 @@ async function createSession() {
     isHost = true;
     playerNumber = 1;
 
-   
+    // Default questions are now in English for TTS consistency
+    const initialData = {
+        questionsJson: JSON.stringify(defaultQuestions),
+        index: 0,
+        player1Id: userId,
+        player2Id: null,
+        turn: 1,
+        score1: 0,
+        score2: 0,
+        status: 'lobby',
+    };
+
+    try {
+        await setDoc(getSessionDocRef(sessionId), initialData);
+        showMessage(`Session berhasil dibuat! Kode: ${sessionId}`, 'success');
+        listenToSession();
+    } catch (e) {
+        showMessage('Gagal membuat session: ' + e.message);
+    }
+    document.getElementById("session-input").classList.add("hidden");
+}
+
+function showJoinInput() {
+    document.getElementById("session-input").classList.remove("hidden");
+}
+
+async function confirmJoin() {
+    if (!userId) { showMessage('Tunggu otentikasi selesai.'); return; }
+    
+    resetGameUI(); // Reset any existing state
+
+    const code = document.getElementById("session-code").value.trim();
+    if (!code || code.length !== 5) {
+        showMessage("Kode session harus 5 digit.");
+        return;
+    }
+    
+    const docRef = getSessionDocRef(code);
+    
+    try {
+        await runTransaction(db, async (transaction) => {
+            const docSnap = await transaction.get(docRef);
+            
+            if (!docSnap.exists()) {
+                showMessage("Kode session tidak valid.");
+                return; // Transaction aborts implicitly
+            }
+            
+            const data = docSnap.data();
+            
+            if (data.player1Id === userId) {
+                 // Rejoining as Player 1
+                 sessionId = code;
+                 isHost = true;
+                 playerNumber = 1;
+                 showMessage(`Anda terhubung kembali sebagai Player 1 (Host).`, 'success');
+                 return;
+            }
+
+            if (data.player2Id === userId) {
+                 // Rejoining as Player 2
+                 sessionId = code;
+                 isHost = false;
+                 playerNumber = 2;
+                 showMessage(`Anda terhubung kembali sebagai Player 2.`, 'success');
+                 return;
+            }
+
+            if (data.player2Id && data.player2Id !== userId) {
+                showMessage("Session penuh.");
+                return;
+            }
+
+            // Joining as Player 2
+            sessionId = code;
+            isHost = false;
+            playerNumber = 2;
+            
+            transaction.update(docRef, { player2Id: userId });
+            showMessage("Berhasil bergabung sebagai Player 2.", 'success');
+        });
+
+        if (sessionId) {
+            listenToSession();
+            document.getElementById("session-input").classList.add("hidden");
+        }
+
+    } catch (e) {
+        console.error("Error joining session:", e);
+        showMessage("Gagal bergabung ke session: " + e.message);
+    }
+}
+
+
+// --- Editor Logic ---
+function enableEditor() {
+    if (!isSinglePlayer && !isHost) {
+        showMessage('Editor hanya dapat digunakan dalam mode Tunggal atau oleh Host Multiplayer.');
+        return;
+    }
+    if (!isSinglePlayer && !sessionId) {
+        showMessage('Harap buat atau gabung ke session terlebih dahulu (Multiplayer).');
+        return;
+    }
+    
+    document.getElementById("editor-area").classList.remove("hidden");
+    document.getElementById("editor-json").value = JSON.stringify(gameState.questions, null, 2);
+}
+
+async function saveCustomQuestions() {
+    if (!isSinglePlayer && !isHost) {
+        showMessage('Hanya Host yang dapat menyimpan soal di Multiplayer.');
+        return;
+    }
+    try {
+        let newQuestions = JSON.parse(document.getElementById("editor-json").value);
+        if (!Array.isArray(newQuestions) || newQuestions.length === 0 || !newQuestions[0].question) {
+             showMessage("Format JSON salah atau kosong. Pastikan itu array objek dengan properti 'question' dan 'answer'.");
+             return;
+        }
+
+        // If multiplayer, update Firestore
+        if (!isSinglePlayer) {
+            await updateGameState({
+                questionsJson: JSON.stringify(newQuestions),
+            });
+            showMessage("Soal berhasil disimpan ke session!", 'success');
+        } else {
+            // If single player, update local state
+            gameState.questions = newQuestions;
+            showMessage("Soal berhasil disimpan secara lokal!", 'success');
+        }
+        
+    } catch(e) {
+        showMessage("Format JSON salah! " + e.message);
+        console.error("JSON Save Error:", e);
+    }
+}
+
+
+// --- Game Functions ---
+
+async function startGame() {
+    if (!isSinglePlayer && !isHost) {
+        showMessage('Hanya Host yang dapat memulai game Multiplayer.');
+        return;
+    }
+    if (!isSinglePlayer && !gameState.player2Id) {
+        showMessage('Session Multiplayer belum lengkap. Tunggu Player 2 bergabung.');
+        return;
+    }
+
+    // Reset game state and set status to playing
+    const resetState = {
+        index: 0,
+        turn: 1,
+        score1: 0,
+        score2: 0,
+        status: 'playing',
+    };
+    await updateGameState(resetState);
+    showMessage('Game dimulai! Pertanyaan pertama akan segera dibacakan.', 'success');
+}
+
+let lastIndex = -1;
+function showChallenge(forceUpdate = false) {
+    if (gameState.status !== 'playing' || (gameState.index === lastIndex && !forceUpdate)) return;
+    if (gameState.index >= gameState.questions.length) {
+        endGame();
+        return;
+    }
+    lastIndex = gameState.index;
+
+    const data = gameState.questions[gameState.index];
+    const currentPlayerText = gameState.turn === 1 ? "Player 1 (Host)" : "Player 2 (Joiner)";
+    
+    document.getElementById("challenge-title").innerText =
+        "Tantangan " + (gameState.index + 1) + " – " + (data.title || 'General');
+    document.getElementById("current-player").innerText = currentPlayerText;
+    document.getElementById("question").innerText = data.question;
+    document.getElementById("answer").value = "";
+    document.getElementById("result").innerHTML = "";
+
+    // Turn logic is only relevant in multiplayer
+    const isMyTurn = isSinglePlayer || (gameState.turn === playerNumber);
+    document.getElementById("answer").disabled = !isMyTurn;
+    document.getElementById("submit-btn").disabled = !isMyTurn;
+    document.getElementById("mic-btn").disabled = !isMyTurn;
+    document.getElementById("submit-btn").innerText = isMyTurn ? "Kirim Jawaban" : "Menunggu Giliran...";
+    
+    // NEW: Automatically play voice when a new challenge loads
+    playVoice();
+}
+
+async function submitAnswer() {
+    if (gameState.status !== 'playing') return;
+    
+    // In multiplayer, check turn
+    if (!isSinglePlayer && gameState.turn !== playerNumber) {
+        showMessage("Bukan giliran Anda!", 'info');
+        return;
+    }
+    
+    const inputElement = document.getElementById("answer");
+    const resultElement = document.getElementById("result");
+    const user = inputElement.value.toLowerCase().trim();
+    const currentQuestion = gameState.questions[gameState.index];
+    const correct = currentQuestion.answer.toLowerCase();
+
+    // Disable input while processing answer
+    inputElement.disabled = true;
+    document.getElementById("submit-btn").disabled = true;
+    document.getElementById("mic-btn").disabled = true;
+
+    let pointsEarned = 0;
+    let nextScore1 = gameState.score1;
+    let nextScore2 = gameState.score2;
+    let newTurn = gameState.turn;
+
+    if (user === correct) {
+        document.getElementById("correct-sfx").play();
+        pointsEarned = 20;
+        
+        // Single Player always updates score1
+        if (isSinglePlayer || playerNumber === 1) nextScore1 += 20;
+        else nextScore2 += 20;
+
+        explodeCoins();
+        resultElement.className = 'mt-4 p-3 rounded-lg text-center font-bold bg-green-900 text-green-300';
+        resultElement.innerHTML = "Benar! +20 poin";
+    } else {
+        document.getElementById("wrong-sfx").play();
+        resultElement.className = 'mt-4 p-3 rounded-lg text-center font-bold bg-red-900 text-red-300';
+        resultElement.innerHTML = "Salah! Jawaban: <b>"+correct+"</b>";
+    }
+    
+    // The delay is to let the player see the result before the next question loads
+    await new Promise(resolve => setTimeout(resolve, 1500));
+
+    // Prepare next state update
+    const nextIndex = gameState.index + 1;
+    
+    // Turn switching only happens in multiplayer
+    if (!isSinglePlayer) {
+        newTurn = (playerNumber === 1 ? 2 : 1);
+    } else {
+        // In single player, turn is always 1
+        newTurn = 1; 
+    }
+    
+    // Check if game is over
+    let newStatus = gameState.status;
+    if (nextIndex >= gameState.questions.length) {
+        newStatus = 'finished';
+    }
+
+    const update = {
+        index: nextIndex,
+        turn: newTurn,
+        score1: nextScore1,
+        score2: nextScore2,
+        status: newStatus,
+    };
+
+    await updateGameState(update);
+}
+
+
+// --- UI Update Functions ---
+function updateProgress() {
+    const totalQuestions = gameState.questions.length;
+    const maxScore = totalQuestions * 20; 
+
+    // Calculate percentage based on max possible score
+    const p1Percent = maxScore > 0 ? (gameState.score1 / maxScore) * 100 : 0;
+    const p2Percent = maxScore > 0 ? (gameState.score2 / maxScore) * 100 : 0;
+
+    document.getElementById("bar1").style.width = p1Percent + "%";
+    
+    // Update player 1 score label
+    document.getElementById("player1-score").innerText = !isSinglePlayer 
+        ? `Player 1 (Host): ${gameState.score1} Poin` 
+        : `Skor Anda: ${gameState.score1} Poin`;
+
+    // Only update multiplayer-specific elements if in multiplayer mode
+    if (!isSinglePlayer) {
+        document.getElementById("bar2").style.width = p2Percent + "%";
+        document.getElementById("player2-score").innerText = `Player 2 (Joiner): ${gameState.score2} Poin`;
+        document.getElementById("bar1").innerHTML = `<span class="mr-2">${Math.floor(p1Percent)}%</span>`;
+        document.getElementById("bar2").innerHTML = `<span class="mr-2">${Math.floor(p2Percent)}%</span>`;
+    } else {
+        // Single player progress bar text
+        document.getElementById("bar1").innerHTML = `<span class="mr-2">${gameState.score1} Poin (${gameState.index}/${totalQuestions})</span>`;
+    }
+}
+
+function explodeCoins() {
+    const img = document.getElementById("coin-explosion");
+    // Center it on the screen
+    img.style.left = window.innerWidth / 2 + "px";
+    img.style.top = window.innerHeight / 2 + "px";
+    img.style.display = "block";
+    img.style.animation = 'none'; // Reset animation
+    void img.offsetWidth; // Trigger reflow
+    img.style.animation = 'coinpop 1s ease-out';
+    
+    setTimeout(() => img.style.display = "none", 1000);
+}
+
+function playVoice() {
+    // Stop any ongoing speech
+    if (window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
+    }
+    
+    let text = document.getElementById("question").innerText;
+    let speech = new SpeechSynthesisUtterance(text);
+    // Use English language setting for consistency with questions
+    speech.lang = "en-US"; 
+    window.speechSynthesis.speak(speech);
+}
+
+// --- Speech Recognition Logic ---
+function initSpeechRecognition() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+        showMessage("Browser Anda tidak mendukung Web Speech API. Fitur input suara tidak tersedia.", 'error');
+        return null;
+    }
+
+    const rec = new SpeechRecognition();
+    rec.continuous = false; // Only capture a single phrase
+    rec.lang = 'en-US'; // Set recognition language to English
+    rec.interimResults = false; // Only return final results
+
+    rec.onstart = () => {
+        document.getElementById('mic-btn').classList.add('recording');
+        showMessage("Mic aktif. Silakan bicara...", 'info');
+    };
+
+    rec.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        document.getElementById('answer').value = transcript;
+        showMessage(`Jawaban terdeteksi: "${transcript}"`, 'success');
+        document.getElementById('mic-btn').classList.remove('recording');
+        // Automatically submit the answer
+        setTimeout(window.submitAnswer, 500);
+    };
+
+    rec.onerror = (event) => {
+        document.getElementById('mic-btn').classList.remove('recording');
+        if (event.error === 'not-allowed') {
+             showMessage("Akses mic ditolak. Izinkan penggunaan mic di pengaturan browser.", 'error');
+        } else if (event.error === 'no-speech') {
+             showMessage("Tidak ada suara terdeteksi. Coba lagi.", 'error');
+        } else {
+             showMessage("Error pengenalan suara: " + event.error, 'error');
+        }
+        console.error("Speech Recognition Error:", event.error);
+    };
+    
+    rec.onend = () => {
+        document.getElementById('mic-btn').classList.remove('recording');
+    };
+
+    return rec;
+}
+
+function startSpeechRecognition() {
+    // Check if the current player can answer
+    const isMyTurn = isSinglePlayer || (gameState.turn === playerNumber);
+    if (!isMyTurn) {
+         showMessage("Bukan giliran Anda!", 'info');
+         return;
+    }
+    
+    // Initialize recognition object if not already done
+    if (!recognition) {
+        recognition = initSpeechRecognition();
+        if (!recognition) return;
+    }
+    
+    try {
+        recognition.start();
+    } catch (e) {
+        // Catch if recognition is already running
+        if (e.name === 'InvalidStateError') {
+             showMessage("Perekaman suara sudah aktif. Silakan tunggu.", 'info');
+        } else {
+             console.error("Error starting recognition:", e);
+             showMessage("Gagal memulai perekaman suara.", 'error');
+        }
+    }
+}
+
+
+function endGame() {
+    document.getElementById("win-sfx").play();
+
+    let result = document.getElementById("result");
+    let message;
+    
+    if (isSinglePlayer) {
+        message = `🎉 SELAMAT! Anda menyelesaikan semua tantangan dan mendapatkan ${gameState.score1} Poin!`;
+    } else {
+        let winner;
+        if (gameState.score1 > gameState.score2) {
+            winner = "Player 1 (Host)";
+        } else if (gameState.score2 > gameState.score1) {
+            winner = "Player 2 (Joiner)";
+        } else {
+            winner = "Kedua Player (Seri)";
+        }
+        message = 
+            `🎉 ${winner} memenangkan KUNCI HARTA KARUN!<br>
+            <span class="text-lg">Player 1: ${gameState.score1} | Player 2: ${gameState.score2}</span>`;
+    }
+
+    result.className = 'mt-4 p-6 rounded-xl text-center font-extrabold text-2xl bg-yellow-900 text-yellow-300 border-4 border-yellow-500 shadow-lg';
+    result.innerHTML = message;
+
+    if (isSinglePlayer || isHost) {
+        document.getElementById("restart-btn").classList.remove("hidden");
+    }
+}
+
+async function restartGame() {
+    if (!isSinglePlayer && !isHost) {
+        showMessage('Hanya Host yang dapat me-restart game Multiplayer.');
+        return;
+    }
+
+    const resetState = {
+        index: 0,
+        turn: 1,
+        score1: 0,
+        score2: 0,
+        status: 'playing',
+    };
+    await updateGameState(resetState);
+    document.getElementById("restart-btn").classList.add("hidden");
+    
+    // In single player, reset UI to reflect single player mode after state update
+    if (isSinglePlayer) {
+        setUIMode('singleplayer');
+    }
+}
+</script>
+
+</body>
+</html>
